@@ -1,0 +1,5 @@
+{
+  "name": "LabFlow-AI",
+  "description": "A prototype intelligent platform for optimized extraction and formatting of laboratory exam data for Electronic Health Records (EHR/SUS).",
+  "requestFramePermissions": []
+}

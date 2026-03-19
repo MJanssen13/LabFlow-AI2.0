@@ -2,9 +2,9 @@ import { GoogleGenerativeAI } from '@google/generative-ai';
 
 // In a real production app, this key should NEVER be exposed in the frontend. 
 // It should be passed through a backend like Cloudflare Workers.
-// For the purpose of this initial prototype/MVP to run locally without a backend,
-// you can temporarily insert a key here or use an environment variable.
-const GEMINI_API_KEY = import.meta.env.VITE_GEMINI_API_KEY || 'AIzaSyBn3iDXck3KBHN-l6NH-lhVfD6-B5aNDSY';
+// For the purpose of this initial prototype/MVP to run locally sem backend,
+// configure a chave no arquivo .env na raiz do projeto (como VITE_GEMINI_API_KEY=sua_chave_aqui)
+const GEMINI_API_KEY = import.meta.env.VITE_GEMINI_API_KEY || '';
 
 const genAI = new GoogleGenerativeAI(GEMINI_API_KEY);
 
@@ -265,20 +265,27 @@ export async function extractDataLocal(rawText: string): Promise<ExtractionResul
         for (const { key, templateEx } of examKeys) {
             if (key.length <= 2) continue; 
 
-            // Flexibilidade extrema para hífens soltos no OCR (P - LCR, Pró - Mielócitos)
+            // Flexibilidade extrema para hífens soltos no OCR (P - LCR, Pró - Mielócitos) e bypass no bug do \b com parênteses
             const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/-/g, '\\s*-\\s*').replace(/ /g, '\\s+');
-            const regexExactMatch = new RegExp(`\\b${escapedKey}\\b`, 'i');
-            const matchIndex = lowerLine.search(regexExactMatch);
-
-            if (matchIndex !== -1) {
+            // 'gi' para varrer a linha inteira em busca de múltiplas ocorrências em linhas colapsadas pelo OCR
+            const regexExactMatch = new RegExp(`(^|\\W)(${escapedKey})(?=\\W|$)`, 'gi');
+            
+            let match;
+            while ((match = regexExactMatch.exec(lowerLine)) !== null) {
+                const matchIndex = match.index + match[1].length;
                 allMatches.push({
                     globalIndex: currentGlobalIndex + matchIndex,
-                    key,
+                    key: key,
                     templateEx
                 });
+                
+                // Prevenção de loop em match sem consumo
+                if (regexExactMatch.lastIndex === match.index) {
+                    regexExactMatch.lastIndex++;
+                }
             }
         }
-        currentGlobalIndex += line.length + 1; // +1 to account for the newline character
+        currentGlobalIndex += line.length + 1; // +1 do \n que foi splitado
     });
 
     // Ordenar matches: priorizamos ordem de aparição. Se empate, a chave mais LONGA tem prioridade
@@ -300,11 +307,11 @@ export async function extractDataLocal(rawText: string): Promise<ExtractionResul
         }
 
         const startIndex = match.globalIndex + key.length;
-        const textAfterKey = rawText.substring(startIndex, startIndex + 100);
+        const textAfterKey = rawText.substring(startIndex, startIndex + 250);
         const textAfterKeyLower = textAfterKey.toLowerCase();
         
         // O regex garante que o número contém DE FATO dígitos, e não apenas pontos: (\d+(?:[.,]\d+)*)
-        const matchNumber = textAfterKey.match(/^[^\d]{0,80}?(\d+(?:[.,]\d+)*)/);
+        const matchNumber = textAfterKey.match(/^[^\d]{0,180}?(\d+(?:[.,]\d+)*)/);
         const hasReag = textAfterKeyLower.match(/\breag/i) || textAfterKeyLower.match(/\bpositivo\b/i) || textAfterKeyLower.match(/\bnr\b/i) || textAfterKeyLower.match(/\bnegativo\b/i) || textAfterKeyLower.match(/\bindet/i);
         
         if (matchNumber || hasReag) {
@@ -398,6 +405,69 @@ export async function extractDataLocal(rawText: string): Promise<ExtractionResul
     // Simulamos um delay de extração (para UX parecer que está processando)
     await new Promise(resolve => setTimeout(resolve, 800));
 
+    // Heurística Específica de Ordem estrutural: Mielócitos (Preenche a lacuna espacial entre Pró e Meta)
+    const proMielo = result.exames.find(e => e.nome.toLowerCase().replace(/ /g, '').includes('prómiel'));
+    const metaMielo = result.exames.find(e => e.nome.toLowerCase().replace(/ /g, '').includes('metamiel'));
+    
+    if (proMielo && metaMielo && !result.exames.some(e => e.nome.toLowerCase().replace(/ /g, '').includes('mielócitos') && !e.nome.toLowerCase().includes('pró') && !e.nome.toLowerCase().includes('meta'))) {
+        
+        const rawLower = rawText.toLowerCase();
+        let idxPro = rawLower.indexOf('pró');
+        if (idxPro === -1) idxPro = rawLower.indexOf('pro');
+        const idxMeta = rawLower.indexOf('metamiel');
+
+        if (idxPro > -1 && idxMeta > idxPro) {
+            // Recorta a string do PDF exatamente entre os dois exames ancorados
+            const gapText = rawText.substring(idxPro, idxMeta);
+            
+            // Como o OCR pode ter fundido a quebra de linha num string direto, buscamos a SEGUNDA 
+            // menção da palavra "miel" (a primeira necessariamente é do próprio "Pró-Mielócitos")
+            const firstMiel = gapText.toLowerCase().indexOf('miel');
+            let mieloTextChunk = '';
+            
+            if (firstMiel > -1) {
+                const secondMiel = gapText.toLowerCase().indexOf('miel', firstMiel + 5);
+                if (secondMiel > -1) {
+                    mieloTextChunk = gapText.substring(secondMiel);
+                }
+            }
+            
+            if (mieloTextChunk) {
+                // Lemos os números colados nessa segunda ocorrência isolada
+                const matchNumbers = mieloTextChunk.match(/(\d+(?:[.,]\d+)*)/g);
+                if (matchNumbers && matchNumbers.length >= 1) {
+                    let perc = '';
+                    let res = '';
+                    // Tentativa de distinguir absoluto/percentual com limite de recorte (apenas no contexto imediato)
+                    const immediateContext = mieloTextChunk.substring(0, 30);
+                    if (immediateContext.includes('%') && matchNumbers.length >= 2) {
+                        perc = matchNumbers[0];
+                        res = matchNumbers[1];
+                    } else if (matchNumbers.length === 1) {
+                        res = matchNumbers[0];
+                    } else if (matchNumbers.length >= 2) {
+                        res = matchNumbers[0]; 
+                    }
+                    
+                    result.exames.push({
+                        id: crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).substring(7),
+                        data: proMielo.data,
+                        hora_liberacao: proMielo.hora_liberacao || '',
+                        nome: "Mielócitos",
+                        grupo: "Hemograma",
+                        sigla: "MIELO",
+                        resultado: res,
+                        percentual: perc,
+                        unidade_de_medida: "/mm3",
+                        status_validacao: "pendente"
+                    });
+                }
+            }
+        }
+    }
+
+    // Retorna os dados com o log em console para depuração
+    console.log("Resultado determinístico final:", result);
     return result;
 }
 

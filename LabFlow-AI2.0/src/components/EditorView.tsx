@@ -365,56 +365,66 @@ export function EditorView({ rawText, fileName, useAI, onReset }: EditorViewProp
             </div>
 
             {/* Log / Terminal Card below */}
-            {useAI && localResult && (
+            {((useAI && localResult) || (!useAI && result)) && (
                 <div className="w-full bg-slate-900 border border-slate-700 rounded-xl overflow-hidden shadow-lg flex flex-col mb-10">
                     <div className="bg-slate-800 px-4 py-3 flex items-center justify-between border-b border-slate-700">
                         <div className="flex items-center gap-2">
                             <Terminal className="w-4 h-4 text-emerald-400" />
-                            <h3 className="text-sm font-semibold text-slate-200">🔍 Resumo de Diferenças (IA vs Motor Local)</h3>
+                            <h3 className="text-sm font-semibold text-slate-200">
+                                {useAI ? '🔍 Resumo de Diferenças (IA vs Motor Local)' : '🔍 Debug: Resultado Determinístico (Sem IA)'}
+                            </h3>
                         </div>
                         <span className="text-xs text-slate-400">Copie isso para enviar ao desenvolvedor se precisar de ajustes.</span>
                     </div>
                     <div className="p-4 font-mono text-xs text-slate-300 max-h-60 overflow-y-auto space-y-1.5 whitespace-pre-wrap select-all focus:outline-none" tabIndex={0}>
                         {(() => {
                             const logs: React.ReactNode[] = [];
-                            result?.exames.forEach(aiEx => {
-                                const matchLocal = localResult.exames.find(l => l.nome === aiEx.nome || l.sigla === aiEx.sigla);
-                                if (!matchLocal) {
-                                    logs.push(<p key={`err-${aiEx.id}`} className="text-red-400">❌ Motor local PERDEU o exame: <span className="text-white font-bold">{aiEx.nome}</span></p>);
-                                } else if (matchLocal.resultado !== aiEx.resultado) {
-                                    logs.push(<p key={`warn-${aiEx.id}`} className="text-amber-400">⚠️ Diferença no valor de <span className="text-white font-bold">{aiEx.nome}</span>: IA = [{aiEx.resultado}] // Local = [{matchLocal.resultado}]</p>);
-                                } else {
-                                    logs.push(<p key={`succ-${aiEx.id}`} className="text-emerald-400/80">✅ Motor local acertou o exame: {aiEx.nome}</p>);
-                                }
-                            });
                             
-                            // Verificar exames extras que o motor local achou mas a IA ignorou (falsos positivos do local)
-                            localResult.exames.forEach(localEx => {
-                                const matchAi = result?.exames.find(a => a.nome === localEx.nome || a.sigla === localEx.sigla);
-                                if (!matchAi) {
-                                    logs.push(<p key={`extra-${localEx.id}`} className="text-fuchsia-400">❓ Motor local pegou LIXO ou exame a mais: <span className="text-white font-bold">{localEx.nome}</span></p>);
+                            if (useAI && localResult) {
+                                result?.exames.forEach(aiEx => {
+                                    const matchLocal = localResult.exames.find(l => l.nome === aiEx.nome || l.sigla === aiEx.sigla);
+                                    if (!matchLocal) {
+                                        logs.push(<p key={`err-${aiEx.id}`} className="text-red-400">❌ Motor local PERDEU o exame: <span className="text-white font-bold">{aiEx.nome}</span></p>);
+                                    } else if (matchLocal.resultado !== aiEx.resultado) {
+                                        logs.push(<p key={`warn-${aiEx.id}`} className="text-amber-400">⚠️ Diferença no valor de <span className="text-white font-bold">{aiEx.nome}</span>: IA = [{aiEx.resultado}] // Local = [{matchLocal.resultado}]</p>);
+                                    } else {
+                                        logs.push(<p key={`succ-${aiEx.id}`} className="text-emerald-400/80">✅ Motor local acertou o exame: {aiEx.nome}</p>);
+                                    }
+                                });
+                                
+                                localResult.exames.forEach(localEx => {
+                                    const matchAi = result?.exames.find(a => a.nome === localEx.nome || a.sigla === localEx.sigla);
+                                    if (!matchAi) {
+                                        logs.push(<p key={`extra-${localEx.id}`} className="text-fuchsia-400">❓ Motor local pegou LIXO ou exame a mais: <span className="text-white font-bold">{localEx.nome}</span></p>);
+                                    }
+                                });
+
+                                if (logs.length === 0) {
+                                    logs.push(<p key="empty" className="text-slate-500">Nenhum dado comparativo disponível.</p>);
                                 }
-                            });
 
-                            if (logs.length === 0) {
-                                logs.push(<p key="empty" className="text-slate-500">Nenhum dado comparativo disponível.</p>);
+                                logs.push(
+                                    <div key="raw-data" className="mt-6 pt-4 border-t border-slate-700">
+                                        <h4 className="text-emerald-400 font-bold mb-2">--- DADOS PARA COPIAR E ENVIAR PARA A IA ---</h4>
+                                        <p className="text-amber-400 font-bold mt-4">JSON EXTRAÍDO PELO CÓDIGO LOCAL (Heurística que falhou/deve ser ajustada):</p>
+                                        <pre className="text-slate-400 text-[10px] overflow-x-auto p-2 bg-slate-950 rounded">{JSON.stringify(localResult, null, 2)}</pre>
+                                        <p className="text-fuchsia-400 font-bold mt-4">JSON EXTRAÍDO PELA IA (Gabarito correto):</p>
+                                        <pre className="text-slate-400 text-[10px] overflow-x-auto p-2 bg-slate-950 rounded">{JSON.stringify(result, null, 2)}</pre>
+                                        <p className="text-blue-400 font-bold mt-4">TEXTO BRUTO DO PDF:</p>
+                                        <pre className="text-slate-400 text-[10px] overflow-x-auto p-2 bg-slate-950 rounded">{rawText}</pre>
+                                    </div>
+                                );
+                            } else if (!useAI && result) {
+                                logs.push(<p key="local-only" className="text-emerald-400 font-bold mb-4">Modo determinístico (Sem IA) em ativação exclusiva. Abaixo o resultado JSON cru extraído localmente para debug:</p>);
+                                logs.push(
+                                    <div key="raw-data-local" className="mt-2 pt-4 border-t border-slate-700">
+                                        <p className="text-amber-400 font-bold mt-4">JSON EXTRAÍDO PELO CÓDIGO LOCAL (Stand-alone):</p>
+                                        <pre className="text-slate-400 text-[10px] overflow-x-auto p-2 bg-slate-950 rounded">{JSON.stringify(result, null, 2)}</pre>
+                                        <p className="text-blue-400 font-bold mt-4">TEXTO BRUTO DO PDF:</p>
+                                        <pre className="text-slate-400 text-[10px] overflow-x-auto p-2 bg-slate-950 rounded">{rawText}</pre>
+                                    </div>
+                                );
                             }
-
-                            // Adicionar os JSONs e o texto bruto ao final para os prompts do desenvolvedor/IA:
-                            logs.push(
-                                <div key="raw-data" className="mt-6 pt-4 border-t border-slate-700">
-                                    <h4 className="text-emerald-400 font-bold mb-2">--- DADOS PARA COPIAR E ENVIAR PARA A IA ---</h4>
-                                    
-                                    <p className="text-amber-400 font-bold mt-4">JSON EXTRAÍDO PELO CÓDIGO LOCAL (Heurística que falhou/deve ser ajustada):</p>
-                                    <pre className="text-slate-400 text-[10px] overflow-x-auto p-2 bg-slate-950 rounded">{JSON.stringify(localResult, null, 2)}</pre>
-                                    
-                                    <p className="text-fuchsia-400 font-bold mt-4">JSON EXTRAÍDO PELA IA (Gabarito correto):</p>
-                                    <pre className="text-slate-400 text-[10px] overflow-x-auto p-2 bg-slate-950 rounded">{JSON.stringify(result, null, 2)}</pre>
-                                    
-                                    <p className="text-blue-400 font-bold mt-4">TEXTO BRUTO DO PDF:</p>
-                                    <pre className="text-slate-400 text-[10px] overflow-x-auto p-2 bg-slate-950 rounded">{rawText}</pre>
-                                </div>
-                            );
 
                             return logs;
                         })()}

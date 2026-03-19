@@ -106,7 +106,7 @@ ESTRUTURA DO JSON ESPERADO:
       "hora_liberacao": "A hora de liberação ou coleta associada ao exame, se houver (ex: 14:30). Se não encontrar, deixe como string vazia.",
       "nome": "O nome completo do exame (ex: Creatinina, Eritrócitos, Linfócitos, Urocultura, Hemocultura, pH, pCO2)",
       "grupo": "NOME DO GRUPO. REGRAS CLARAS: Se for hematologia, referencie-se PELO TÍTULO/CABEÇALHO ESCRITO DENTRO DO PRÓPRIO TEXTO do laudo (ex: procure pelas palavras 'HEMATIMETRIA' ou 'HEMOGRAMA' no topo dos resultados) para decidir o grupo. Não faça essa distinção baseada apenas nos neutrófilos, a fonte primária é o título impresso no laudo. Para gasometrias, use ESTRITAMENTE 'Gasometria Venosa' ou 'Gasometria Arterial' conforme dito no laudo. Outros grupos comuns: 'Bioquímica', 'Urina', 'Cultura', etc.",
-      "sigla": "Uma sigla curta que represente este exame. IMPORTANTE: Para o grupo Hemograma/Hematimetria, use SIGLAS PADRONIZADAS: HC, HB, HT, VCM, HCM, CHCM, RDW, LEUCO, NEUTR, BAST, SEG, EOS, BASO, LINF, MON, PQT, VPM. Para gasometrias: PH, PCO2, PO2, SATO2, HCO3, BE.",
+      "sigla": "Uma sigla curta que represente este exame. IMPORTANTE: Para o grupo Hemograma/Hematimetria, use SIGLAS PADRONIZADAS: HC, HB, HT, VCM, HCM, CHCM, RDW, LEUCO, NEUTR, BAST, SEG, EOS, BASO, LINF, MON, PQT, VPM. Para gasometrias: PH, PCO2, PO2, SATO2, HCO3, BE. Para Fosfatase Alcalina, use DE FORMA ESTILIZADA 'FAL'.",
       "resultado": "O valor numérico do resultado ou qualitativo da contagem. Sempre extraia o valor mesmo que haja % (e coloque % em unidade ou no campo percentual se for diferencial). IMPORTANTE: NÃO use pontos para separar milhares (ex: escreva 9900 em vez de 9.900, e 123000 em vez de 123.000). Apenas mantenha a vírgula para casas decimais se houver.",
       "unidade_de_medida": "A unidade correspondente (ex: mg/dL, /mm3, UFC/mL, %). Se não houver, deixe string vazia.",
       "percentual": "(Campo Opcional) SOMENTE PARA O DIFERENCIAL DO HEMOGRAMA/HEMATIMETRIA. Ex: '54,2'.",
@@ -242,7 +242,7 @@ export async function extractDataLocal(rawText: string): Promise<ExtractionResul
                 
                 // Fallbacks: palavras fortes
                 const words = ex.nome.replace(/[^\w\sáéíóúãõâêç]/gi, '').toLowerCase().split(/\s+/).filter(w => w.length > 4);
-                const blockList = ['totais', 'total', 'soro', 'sangue', 'paciente', 'tempo', 'resultado', 'teste', 'exame'];
+                const blockList = ['totais', 'total', 'soro', 'sangue', 'resultado', 'teste', 'exame', 'índice', 'absoluto', 'absolutos', 'relativo', 'relativos', 'médio', 'sérico', 'séricos', 'frações', 'estimativa'];
                 words.forEach(w => {
                     if (!blockList.includes(w)) {
                         examKeys.push({ key: w, templateEx: ex });
@@ -265,7 +265,8 @@ export async function extractDataLocal(rawText: string): Promise<ExtractionResul
         for (const { key, templateEx } of examKeys) {
             if (key.length <= 2) continue; 
 
-            const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            // Flexibilidade extrema para hífens soltos no OCR (P - LCR, Pró - Mielócitos)
+            const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/-/g, '\\s*-\\s*').replace(/ /g, '\\s+');
             const regexExactMatch = new RegExp(`\\b${escapedKey}\\b`, 'i');
             const matchIndex = lowerLine.search(regexExactMatch);
 
@@ -304,7 +305,7 @@ export async function extractDataLocal(rawText: string): Promise<ExtractionResul
         
         // O regex garante que o número contém DE FATO dígitos, e não apenas pontos: (\d+(?:[.,]\d+)*)
         const matchNumber = textAfterKey.match(/^[^\d]{0,80}?(\d+(?:[.,]\d+)*)/);
-        const hasReag = textAfterKeyLower.includes('reag') || textAfterKeyLower.includes('positivo') || textAfterKeyLower.includes('nr') || textAfterKeyLower.includes('negativo') || textAfterKeyLower.includes('indeterminado');
+        const hasReag = textAfterKeyLower.match(/\breag/i) || textAfterKeyLower.match(/\bpositivo\b/i) || textAfterKeyLower.match(/\bnr\b/i) || textAfterKeyLower.match(/\bnegativo\b/i) || textAfterKeyLower.match(/\bindet/i);
         
         if (matchNumber || hasReag) {
             
@@ -321,11 +322,11 @@ export async function extractDataLocal(rawText: string): Promise<ExtractionResul
                 
                 let interpret = '';
                 if (hasReag) {
-                    if (textAfterKeyLower.includes('não reag') || textAfterKeyLower.includes('nr') || textAfterKeyLower.includes('negativo') || textAfterKeyLower.includes('nao reag')) {
+                    if (textAfterKeyLower.match(/não\s*reag/i) || textAfterKeyLower.match(/\bnr\b/i) || textAfterKeyLower.match(/\bnegativo\b/i) || textAfterKeyLower.match(/nao\s*reag/i)) {
                         interpret = 'NR';
-                    } else if (textAfterKeyLower.includes('reag') || textAfterKeyLower.includes('positivo')) {
+                    } else if (textAfterKeyLower.match(/\breag/i) || textAfterKeyLower.match(/\bpositivo\b/i)) {
                         interpret = 'REAG';
-                    } else if (textAfterKeyLower.includes('indet')) {
+                    } else if (textAfterKeyLower.match(/\bindet/i)) {
                         interpret = 'INDET';
                     }
                 }

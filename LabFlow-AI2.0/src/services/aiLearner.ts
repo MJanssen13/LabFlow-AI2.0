@@ -287,10 +287,17 @@ export async function extractDataLocal(rawText: string): Promise<ExtractionResul
     });
 
     const usedNumberIndexes = new Set<number>();
+    const rawTextLowerForGatekeeper = rawText.toLowerCase();
+    const hasGasometriaHeader = rawTextLowerForGatekeeper.includes('gasometria');
 
     allMatches.forEach(match => {
         const { key, templateEx } = match;
         
+        // Regra de segurança rígida: apenas captamos Gasometria se houver o cabeçalho explícito
+        if (templateEx.grupo.toLowerCase().includes('gasometria') && !hasGasometriaHeader) {
+             return;
+        }
+
         const startIndex = match.globalIndex + key.length;
         const textAfterKey = rawText.substring(startIndex, startIndex + 100);
         const textAfterKeyLower = textAfterKey.toLowerCase();
@@ -303,7 +310,8 @@ export async function extractDataLocal(rawText: string): Promise<ExtractionResul
             
             // Garantia contra colisão: se esse número exato já foi apropriado por uma Key maior, abortamos
             if (matchNumber) {
-                const absOffset = startIndex + matchNumber.index!;
+                const numIndexRelative = textAfterKey.indexOf(matchNumber[1]);
+                const absOffset = startIndex + (numIndexRelative > -1 ? numIndexRelative : 0);
                 if (usedNumberIndexes.has(absOffset)) return;
                 usedNumberIndexes.add(absOffset);
             }
